@@ -1,1 +1,61 @@
+name: Caller ID release
+
+on:
+  workflow_dispatch:
+    inputs:
+      config_json:
+        description: "Contents for app/src/main/assets/config.json, as written by callerid.php"
+        required: true
+        default: "{}"
+      icon_png_base64:
+        description: "Optional base64 PNG to replace the launcher icon"
+        required: false
+        default: ""
+      sub_id:
+        description: "Version code suffix, matches the portal's next_code counter"
+        required: true
+        default: "100"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write portal config
+        run: echo '${{ github.event.inputs.config_json }}' > app/src/main/assets/config.json
+
+      - name: Replace icon (optional)
+        if: ${{ github.event.inputs.icon_png_base64 != '' }}
+        run: |
+          echo "${{ github.event.inputs.icon_png_base64 }}" | base64 -d > app/src/main/res/mipmap-anydpi/ic_launcher.png
+
+      - uses: actions/setup-java@v4
+        with: { distribution: 'temurin', java-version: '17' }
+
+      - name: Set version code
+        run: sed -i "s/versionCode = 100/versionCode = ${{ github.event.inputs.sub_id }}/" app/build.gradle.kts
+
+      - name: Decode signing key
+        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.jks
+
+      - name: Build signed APK and AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease bundleRelease \
+            -Pandroid.injected.signing.store.file=$PWD/release.jks \
+            -Pandroid.injected.signing.store.password=$KEYSTORE_PASSWORD \
+            -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
+            -Pandroid.injected.signing.key.password=$KEY_PASSWORD
+
+      - name: Publish release (polled by the portal)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.event.inputs.sub_id }}
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
 
