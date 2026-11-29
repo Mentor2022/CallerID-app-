@@ -23,11 +23,14 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Write portal config
-        run: echo '${{ github.event.inputs.config_json }}' > app/src/main/assets/config.json
+        run: |
+          mkdir -p app/src/main/assets
+          echo '${{ github.event.inputs.config_json }}' > app/src/main/assets/config.json
 
       - name: Replace icon (optional)
         if: ${{ github.event.inputs.icon_png_base64 != '' }}
         run: |
+          mkdir -p app/src/main/res/mipmap-anydpi
           echo "${{ github.event.inputs.icon_png_base64 }}" | base64 -d > app/src/main/res/mipmap-anydpi/ic_launcher.png
 
       - uses: actions/setup-java@v4
