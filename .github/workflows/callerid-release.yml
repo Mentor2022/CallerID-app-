@@ -1,63 +1,27 @@
-name: Caller ID release
-
-on:
-  workflow_dispatch:
-    inputs:
-      config_json:
-        description: "Contents for app/src/main/assets/config.json, as written by callerid.php"
-        required: true
-        default: "{}"
-      icon_png_base64:
-        description: "Optional base64 PNG to replace the launcher icon"
-        required: false
-        default: ""
-      sub_id:
-        description: "Version code suffix, matches the portal's next_code counter"
-        required: true
-        default: "100"
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Write portal config
-        run: |
-          mkdir -p app/src/main/assets
-          echo '${{ github.event.inputs.config_json }}' > app/src/main/assets/config.json
-
-      - name: Replace icon (optional)
-        if: ${{ github.event.inputs.icon_png_base64 != '' }}
-        run: |
-          mkdir -p app/src/main/res/mipmap-anydpi
-          echo "${{ github.event.inputs.icon_png_base64 }}" | base64 -d > app/src/main/res/mipmap-anydpi/ic_launcher.png
-
-      - uses: actions/setup-java@v4
-        with: { distribution: 'temurin', java-version: '17' }
-
-      - name: Set version code
-        run: sed -i "s/versionCode = 100/versionCode = ${{ github.event.inputs.sub_id }}/" app/build.gradle.kts
-
-      - name: Decode signing key
-        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.jks
-
-      - name: Build signed APK and AAB
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          ./gradlew assembleRelease bundleRelease \
-            -Pandroid.injected.signing.store.file=$PWD/release.jks \
-            -Pandroid.injected.signing.store.password=$KEYSTORE_PASSWORD \
-            -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
-            -Pandroid.injected.signing.key.password=$KEY_PASSWORD
-
-      - name: Publish release (polled by the portal)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.event.inputs.sub_id }}
-          files: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/bundle/release/app-release.aab
+Skip to content
+CallerID-app-
+Repository navigation
+Code
+Issues
+Pull requests
+Caller ID release
+Caller ID release #6
+Annotations
+1 error and 2 warnings
+build
+failed 1 minute ago in 8s
+2s
+1s
+0s
+0s
+0s
+0s
+0s
+0s
+Run ./gradlew assembleRelease bundleRelease \
+/home/runner/work/_temp/22ec4aff-81f9-4681-94ef-8633efa9016d.sh: line 1: ./gradlew: No such file or directory
+Error: Process completed with exit code 127.
+0s
+1s
+0s
+0s
