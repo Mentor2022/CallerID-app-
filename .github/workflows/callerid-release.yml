@@ -39,11 +39,36 @@ jobs:
             if [ -z "$ZIP" ]; then echo "No CallerID zip found in the repo root."; exit 1; fi
             rm -rf /tmp/unz && mkdir /tmp/unz
             unzip -q "$ZIP" -d /tmp/unz
-            SRC=$(dirname "$(find /tmp/unz -name settings.gradle.kts | head -n 1)")
-            if [ -z "$SRC" ] || [ ! -d "$SRC/app" ]; then echo "settings.gradle.kts or app/ not found inside $ZIP"; exit 1; fi
+            SETTINGS=$(find /tmp/unz -name settings.gradle.kts | head -n 1)
+            if [ -z "$SETTINGS" ]; then echo "settings.gradle.kts not found inside $ZIP"; exit 1; fi
+            SRC=$(dirname "$SETTINGS")
+            if [ ! -d "$SRC/app" ]; then echo "app/ not found next to settings.gradle.kts inside $ZIP"; exit 1; fi
             cp -r "$SRC"/. .
           fi
           ls
+
+      - name: Make app name safe for the build
+        run: |
+          python3 - <<'EOF'
+          import re
+          p = "app/build.gradle.kts"
+          s = open(p).read()
+          pat = re.compile(r'^[ \t]*resValue\("string", "app_name",.*\)[ \t]*$', re.M)
+          new = (
+              '        val safeName = (System.getenv("APP_NAME") ?: "")\n'
+              '            .replace("&", " and ").replace("<", "").replace(">", "")\n'
+              '            .replace("\\\\", "").replace("\\"", "\\\\\\"").replace("\'", "\\\\\'")\n'
+              '            .trim().trimStart(\'@\', \'?\').trim().ifEmpty { "Caller ID" }\n'
+              '        resValue("string", "app_name", safeName)'
+          )
+          if "safeName" in s:
+              print("already patched")
+          elif pat.search(s):
+              open(p, "w").write(pat.sub(lambda m: new, s, count=1))
+              print("patched app_name handling")
+          else:
+              print("resValue app_name line not found, leaving file as is")
+          EOF
 
       - uses: actions/setup-java@v4
         with:
@@ -80,16 +105,19 @@ jobs:
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           fi
+
       - name: Build APK and AAB
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          export KEYSTORE_PASSWORD="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n ')"
-          export KEY_ALIAS="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n ')"
-          export KEY_PASSWORD="$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n ')"
+          # Only strip stray line breaks from pasted secrets; spaces can be part of a real password.
+          export KEYSTORE_PASSWORD="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')"
+          export KEY_ALIAS="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')"
+          export KEY_PASSWORD="$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')"
           gradle assembleRelease bundleRelease --no-daemon --stacktrace
+
       - name: Publish release (polled by the portal)
         uses: softprops/action-gh-release@v2
         with:
