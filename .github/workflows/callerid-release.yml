@@ -99,11 +99,29 @@ jobs:
           mkdir -p app/src/main/res/drawable-nodpi
           printf '%s' "$ICON_B64" | base64 -d > app/src/main/res/drawable-nodpi/ic_launcher_foreground.png
 
-      - name: Decode signing key (falls back to debug signing if no secret)
+      - name: Decode and check signing key (falls back to debug signing if unusable)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          missing=""
+          [ -z "$KEYSTORE_B64" ] && missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && missing="$missing ANDROID_KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::warning title=Debug signing::Missing repo secrets:$missing. Building with the debug key instead of your release key."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          SP="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')"
+          KA="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')"
+          if keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$SP" -alias "$KA" >/dev/null 2>&1; then
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Release keystore OK."
+          else
+            echo "::warning title=Debug signing::Keystore password or alias in the repo secrets does not match the keystore. Building with the debug key instead."
           fi
 
       - name: Build APK and AAB
