@@ -30,6 +30,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unpack the app from the zip
+        run: |
+          if [ -f settings.gradle.kts ]; then
+            echo "Project files are already in the repo, skipping unzip."
+          else
+            ZIP=$(ls CallerID*.zip 2>/dev/null | head -n 1)
+            if [ -z "$ZIP" ]; then echo "No CallerID zip found in the repo root."; exit 1; fi
+            rm -rf /tmp/unz && mkdir /tmp/unz
+            unzip -q "$ZIP" -d /tmp/unz
+            SRC=$(dirname "$(find /tmp/unz -name settings.gradle.kts | head -n 1)")
+            if [ -z "$SRC" ] || [ ! -d "$SRC/app" ]; then echo "settings.gradle.kts or app/ not found inside $ZIP"; exit 1; fi
+            cp -r "$SRC"/. .
+          fi
+          ls
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
