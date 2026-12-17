@@ -1,27 +1,82 @@
-Skip to content
-CallerID-app-
-Repository navigation
-Code
-Issues
-Pull requests
-Caller ID release
-Caller ID release #6
-Annotations
-1 error and 2 warnings
-build
-failed 1 minute ago in 8s
-2s
-1s
-0s
-0s
-0s
-0s
-0s
-0s
-Run ./gradlew assembleRelease bundleRelease \
-/home/runner/work/_temp/22ec4aff-81f9-4681-94ef-8633efa9016d.sh: line 1: ./gradlew: No such file or directory
-Error: Process completed with exit code 127.
-0s
-1s
-0s
-0s
+name: Caller ID release
+
+on:
+  workflow_dispatch:
+    inputs:
+      config_json:
+        description: "Contents for app/src/main/assets/config.json, as written by callerid.php"
+        required: true
+        default: "{}"
+      icon_png_base64:
+        description: "Optional base64 PNG for the launcher icon (must fit GitHub's input size limit)"
+        required: false
+        default: ""
+      sub_id:
+        description: "Version code, matches the portal's next_code counter"
+        required: true
+        default: "100"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      CONFIG_JSON: ${{ github.event.inputs.config_json }}
+      ICON_B64: ${{ github.event.inputs.icon_png_base64 }}
+      SUB_ID: ${{ github.event.inputs.sub_id }}
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Write portal config
+        run: |
+          mkdir -p app/src/main/assets
+          if [ -z "$CONFIG_JSON" ]; then CONFIG_JSON='{}'; fi
+          printf '%s' "$CONFIG_JSON" > app/src/main/assets/config.json
+          jq empty app/src/main/assets/config.json
+          NAME=$(jq -r '.name // "Caller ID"' app/src/main/assets/config.json | tr -d '\r\n')
+          {
+            echo "APP_NAME=$NAME"
+            echo "VERSION_CODE=${SUB_ID}"
+            echo "VERSION_NAME=1.${SUB_ID}"
+          } >> "$GITHUB_ENV"
+
+      - name: Replace icon (optional)
+        if: ${{ github.event.inputs.icon_png_base64 != '' }}
+        run: |
+          rm -f app/src/main/res/drawable/ic_launcher_foreground.xml
+          mkdir -p app/src/main/res/drawable-nodpi
+          printf '%s' "$ICON_B64" | base64 -d > app/src/main/res/drawable-nodpi/ic_launcher_foreground.png
+
+      - name: Decode signing key (falls back to debug signing if no secret)
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build APK and AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease bundleRelease --no-daemon --stacktrace
+
+      - name: Publish release (polled by the portal)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.event.inputs.sub_id }}
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
