@@ -15,6 +15,10 @@ on:
         description: "Version code, matches the portal's next_code counter"
         required: true
         default: "100"
+      build_aab:
+        description: "Also build the Play Store bundle (.aab). Off by default: it is not needed to install the app and doubles the build time."
+        required: false
+        default: "false"
 
 permissions:
   contents: write
@@ -26,6 +30,7 @@ jobs:
       CONFIG_JSON: ${{ github.event.inputs.config_json }}
       ICON_B64: ${{ github.event.inputs.icon_png_base64 }}
       SUB_ID: ${{ github.event.inputs.sub_id }}
+      BUILD_AAB: ${{ github.event.inputs.build_aab }}
       KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
     steps:
       - uses: actions/checkout@v4
@@ -99,6 +104,25 @@ jobs:
           mkdir -p app/src/main/res/drawable-nodpi
           printf '%s' "$ICON_B64" | base64 -d > app/src/main/res/drawable-nodpi/ic_launcher_foreground.png
 
+      - name: Leave out text messages (SMS) unless the portal build asks for them
+        run: |
+          # Google Play Protect often blocks apps installed outside Google Play when they ask for SMS permissions,
+          # so the default build does not contain them. The portal's "Include text messages" option turns them on.
+          INCLUDE_SMS="$(printf '%s' "$CONFIG_JSON" | jq -r '.include_sms // false' 2>/dev/null || echo false)"
+          if [ "$INCLUDE_SMS" = "true" ]; then
+            echo "Text messages (SMS) are included in this build."
+          else
+            python3 - <<'PY'
+          import re
+          p = "app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          s2 = re.sub(r"[ \t]*<!-- SMS:BEGIN.*?<!-- SMS:END -->\n?", "", s, flags=re.S)
+          assert "READ_SMS" not in s2 and "SmsReceiver" not in s2, "SMS markers did not cover everything"
+          open(p, "w", encoding="utf-8").write(s2)
+          print("Removed SMS permissions and components from the manifest.")
+          PY
+          fi
+
       - name: Decode and check signing key (falls back to debug signing if unusable)
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -111,7 +135,7 @@ jobs:
           [ -z "$KEY_ALIAS" ] && missing="$missing ANDROID_KEY_ALIAS"
           [ -z "$KEY_PASSWORD" ] && missing="$missing ANDROID_KEY_PASSWORD"
           if [ -n "$missing" ]; then
-            echo "::warning title=Debug signing::Missing repo secrets:$missing. Building with the debug key instead of your release key."
+            echo "::warning title=Debug signing::Missing repo secrets:$missing. Building with the app's built-in fixed key. These builds update each other, but not builds signed with your own release key."
             exit 0
           fi
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
@@ -121,7 +145,7 @@ jobs:
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "Release keystore OK."
           else
-            echo "::warning title=Debug signing::Keystore password or alias in the repo secrets does not match the keystore. Building with the debug key instead."
+            echo "::warning title=Debug signing::Keystore password or alias in the repo secrets does not match the keystore. Building with the app's built-in fixed key instead. These builds update each other, but not builds signed with your own release key."
           fi
 
       - name: Build APK and AAB
@@ -134,7 +158,9 @@ jobs:
           export KEYSTORE_PASSWORD="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')"
           export KEY_ALIAS="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')"
           export KEY_PASSWORD="$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')"
-          gradle assembleRelease bundleRelease --no-daemon --stacktrace
+          TASKS="assembleRelease"
+          if [ "$BUILD_AAB" = "true" ]; then TASKS="$TASKS bundleRelease"; fi
+          gradle $TASKS --no-daemon --parallel --build-cache --stacktrace
 
       - name: Publish release (polled by the portal)
         uses: softprops/action-gh-release@v2
